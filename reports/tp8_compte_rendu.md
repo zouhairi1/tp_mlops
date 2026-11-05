@@ -469,24 +469,357 @@ Contenu du run `xai-foret-v1` (vérifié dans MLflow) :
   suivie comme la performance) ;
 - tag : `revue` = « a valider par le metier ».
 
+```
+git add src MODEL_CARD.md reports
+git commit -m 'xai: explications et fiche modele'
+[tp7 40b6c29] xai: explications et fiche modele
+ 39 files changed, 2162 insertions(+)
+```
+
+Le commit contient les scripts `src/` (dont les 11 scripts du TP 8), `MODEL_CARD.md` et
+`reports/` (images, journaux et comptes rendus des TP 6 à 8). Il contient aussi
+`src/__pycache__/xai_commun.cpython-311.pyc`, fichier généré par Python qui n'a pas sa place
+dans Git (à exclure avec un `.gitignore` contenant `__pycache__/`).
+
 ## Partie B — Outils des TP 5 à 7
 
 ### Étape 12 — Orange : les mêmes explications sans code
 
-_À compléter._
+Fichier `data/benali.csv` (une ligne : `montant,anciennete,freq_24h,nuit` / `1800.0,30,4,1`).
+Add-on Explain installé par Options > Add-ons. Workflow construit à partir de celui du TP 5 et
+enregistré dans `workflows/explication-tp8.ows` : File (transactions.csv) → Data Sampler (75 %)
+→ Random Forest → Feature Importance, Explain Model, ICE ; Explain Prediction avec Model
+(Random Forest), Background Data (Data Sample) et Data (second File sur `benali.csv`).
+
+Correction : Feature Importance, Explain Model et ICE recevaient la **Data Sample**
+(apprentissage) au lieu de la **Remaining Data** (test) demandée par le TP (point 4) ; les trois
+liens ont été rebranchés sur Remaining Data → Data dans `explication-tp8.ows`.
+
+Valeurs obtenues avec la bibliothèque Orange 3.40 et l'add-on Explain (mêmes fonctions que les
+widgets : `compute_shap_values` d'Explain Prediction, `permutation_feature_importance` de
+Feature Importance), avec les réglages du workflow : Data Sampler 75 % stratifié et réplicable,
+Random Forest 100 arbres réplicable, classe cible 1. Les valeurs affichées par les widgets
+peuvent différer de quelques centièmes (tirage du Data Sampler, échantillonnage SHAP).
+
+RÉSULTAT OBTENU
+
+```
+Explain Prediction (Mme Benali) : prediction 1.0 ; valeur de base 0.58
+  montant      +0.330
+  nuit=0       +0.089
+  nuit=1       +0.084     (total nuit +0.173)
+  anciennete   -0.065
+  freq_24h     -0.019
+  somme base + contributions = 1.0
+Feature Importance (baisse d'AUC, 5 permutations, sur Remaining Data) :
+montant       0.302
+anciennete    0.108
+freq_24h      0.085
+nuit          0.065
+```
+
+Comparaison avec le TP (prédiction 0.91, base 0.11 ; montant +0.38, nuit=0 +0.18 et nuit=1
++0.17 ; Feature Importance montant 0.275 > nuit 0.094 > freq_24h 0.083 > anciennete 0.058) :
+- même diagnostic sans code : **montant** d'abord, puis **nuit** (+0.17 au total) ;
+- Orange traite `nuit` comme une variable catégorielle : elle devient deux colonnes (nuit=0,
+  nuit=1) et sa contribution est partagée entre elles (+0.089 et +0.084) ; il faut les additionner
+  pour comparer avec SHAP en Python (nuit +0.16) ;
+- ce n'est pas le même modèle qu'en partie A (100 arbres, autre découpage) : base 0.58 au lieu
+  de 0.5527, mais montant +0.330 contre +0.328 et ancienneté −0.065 contre −0.063 : quasiment
+  les mêmes valeurs ;
+- Feature Importance : même classement que la permutation de l'étape 1 (montant > anciennete >
+  freq_24h > nuit).
+
+Explain Model (classe 1) et ICE (montant, classe 1) se lisent comme le beeswarm de l'étape 4 et
+la PDP/ICE de l'étape 2 : montants élevés → contributions positives ; courbe moyenne d'ICE
+croissante avec le montant.
 
 ### Étape 13 — H2O : expliquer le modèle de la plateforme AutoML
 
-_À compléter._
+Plateforme H2O démarrée comme au TP 6, avec les options réseau indispensables sur ce poste
+(sans `-ip 127.0.0.1`, H2O forme un cluster fantôme de 2 nœuds et le script reste bloqué au
+chargement des données) :
+
+```powershell
+java -Xmx2g -jar $JAR -ip 127.0.0.1 -port 54321 -name tp6
+```
+
+Premier lancement de `src/h2o_xai.py` (script du TP, inchangé) :
+
+```
+H2O_cluster_name:           tp6
+H2O_cluster_total_nodes:    1
+AutoML: XGBoost is not available; skipping it.
+Traceback (most recent call last):
+  File "src\h2o_xai.py", line 15, in <module>
+    print('modele explique :', xgb.model_id)
+AttributeError: 'NoneType' object has no attribute 'model_id'
+```
+
+Cause : comme au TP 6, XGBoost n'est pas disponible dans H2O-3 sous Windows ; la recherche
+AutoML ne contient aucun modèle XGBoost et `get_best_model(algorithm='xgboost')` renvoie `None`.
+Correction minimale : expliquer le meilleur **GBM** de la même recherche
+(`algorithm='gbm'`). Le GBM est, comme XGBoost, un modèle à base d'arbres : H2O fournit ses
+contributions SHAP (`predict_contributions`) de la même façon, en log-cote avec un BiasTerm.
+
+Seule modification du script : `get_best_model(algorithm='xgboost')` →
+`get_best_model(algorithm='gbm')`.
+
+RÉSULTAT OBTENU
+
+```
+AutoML: XGBoost is not available; skipping it.
+modele explique : GBM_1_AutoML_2_20261105_185510
+  variable  scaled_importance
+   montant              1.000
+anciennete              0.378
+  freq_24h              0.295
+      nuit              0.195
+Mme Benali (log-cote) : {'montant': 3.932, 'anciennete': -1.241, 'freq_24h': 0.344, 'nuit': 2.601, 'BiasTerm': 0.58}
+P(fraude) = 0.998
+graphique ecrit
+```
+
+Vérification (log-cote) : 0.58 + 3.932 − 1.241 + 0.344 + 2.601 = **6.216**, et
+1 / (1 + e^−6.216) = **0.998** = P(fraude). Les contributions H2O sont des valeurs SHAP exactes,
+exprimées en log-cote : il faut passer par la fonction logistique pour retrouver la probabilité.
+
+Comparaison avec le TP (XGBoost_2 ; montant 3.023, nuit 3.384, anciennete 0.456, freq_24h −0.723,
+BiasTerm −2.463 ; P = 0.975) :
+- même diagnostic : **montant et nuit** sont les deux causes principales du blocage ;
+- notre BiasTerm est positif (0.58, soit une probabilité de base de 0.64) : il reflète notre
+  taux de fraude élevé ;
+- l'ancienneté de 30 mois fait **baisser** la log-cote (−1.241), comme avec SHAP (étape 3) et
+  l'EBM (étape 9) sur nos données ;
+- même classement des importances que la forêt (étapes 1 et 4) : montant > anciennete >
+  freq_24h > nuit (`scaled_importance` est relative à la première variable, ramenée à 1).
+
+`reports/h2o_shap.png` (beeswarm des contributions H2O sur le jeu de test) : même lecture qu'à
+l'étape 4, mais sur une échelle en log-cote (−6 à +6) : montants élevés (rouge) → contributions
+fortement positives ; ancienneté élevée → positive ; nuit → deux paquets nets (jour ≈ −0.8,
+nuit ≈ +2.5 à +3.5).
 
 ### Étape 14 — Prefect : un garde-fou d'explicabilité automatique
 
-_À compléter._
+Serveur Prefect du TP 7 démarré (`prefect server start`) ; script `src/flow_xai.py` (flow
+`controle-explicabilite`, tâches `expliquer` et `controler`) :
+- garde-fou 1 : toute variable absente de la liste des variables connues au moment de la décision
+  (`montant`, `anciennete`, `freq_24h`, `nuit`) fait refuser le modèle ;
+- garde-fou 2 : si la première variable représente plus de 60 % de l'importance totale, le
+  modèle est refusé.
+
+```powershell
+python src/flow_xai.py                                                  # le modele du TP 3
+python src/flow_xai.py models/model_fuite.pkl data/transactions_fuite.csv
+```
+
+RÉSULTAT OBTENU
+
+Premier lancement (bon modèle) :
+
+```
+Flow run 'papaya-manul' - Beginning flow run 'papaya-manul' for flow 'controle-explicabilite'
+Task run 'expliquer-7f5' - Finished in state Completed()
+Task run 'controler-a41' - importances : montant 0.261, anciennete 0.101, freq_24h 0.094, nuit 0.053
+Task run 'controler-a41' - explications plausibles : montant en tete (51%)
+Task run 'controler-a41' - Finished in state Completed()
+Flow run 'papaya-manul' - Finished in state Completed()
+```
+
+Deuxième lancement (modèle « tricheur » de l'étape 7) :
+
+```
+Task run 'expliquer-cf6' - Finished in state Completed()
+Task run 'controler-e20' - importances : statut_enquete 0.238, montant 0.112, anciennete 0.031, freq_24h 0.018, nuit 0.007
+Task run 'controler-e20' - Finished in state Failed("Task run encountered an exception ValueError: variables non autorisees : ['statut_enquete']")
+Flow run 'healthy-stallion' - Finished in state Failed("Flow run encountered an exception: ValueError: variables non autorisees : ['statut_enquete']")
+```
+
+Dans l'interface Prefect (Runs), `papaya-manul` est vert et `healthy-stallion` est rouge.
+
+Comparaison avec le TP (montant en tête à 44 % ; refus du modèle avec fuite par le garde-fou 1) :
+même comportement. Chez nous, le montant pèse 51 % (0.261 / 0.509), sous le seuil de 60 %.
+
+Remarque sur le garde-fou 2 : pour le modèle avec fuite, `statut_enquete` représente
+0.238 / 0.406 ≈ **59 %** de l'importance, juste **sous** le seuil de 60 %. Sur nos données, seul
+le garde-fou 1 (le nom de la colonne) arrête ce modèle ; le garde-fou 2 ne l'aurait pas détecté
+(dans le TP : 0.754 / 1.186 ≈ 64 %, au-dessus du seuil).
+
+Le TP propose ensuite d'ajouter cette tâche au flux `reentrainement` du TP 7, entre
+l'évaluation (`lire_metriques`) et la notification : `controler(expliquer('models/model.pkl',
+'data/transactions.csv'))` après `valider(mets)`, pour qu'un modèle dont les explications ne
+sont pas plausibles ne soit jamais notifié ni promu.
 
 ### Étape 15 — Synthèse : le même dossier, cinq outils
 
-_À compléter._
+Dossier de Mme Benali : 1 800 MAD, 30 mois d'ancienneté, 4 transactions en 24 h, de nuit.
+
+| Outil | Prédiction | Deux causes principales | Forme de l'explication | Exacte ou approchée | Niveau de code |
+|---|---|---|---|---|---|
+| Forêt + SHAP (Python, étape 3) | P = 1.000 | montant +0.33, nuit +0.16 | probabilité | exacte (TreeExplainer ; somme = prédiction) | Python |
+| Forêt + LIME (Python, étape 5) | P = 1.000 | montant +0.46 à +0.52, nuit +0.23 à +0.33 | règle (`montant > 1007.36`, `nuit > 0`) | approchée (modèle local, varie selon la graine) | Python |
+| EBM (InterpretML, étape 9) | P = 1.000 (0.99994) | montant +6.62, nuit +4.63 | log-cote | exacte (le modèle est la somme des courbes) | Python |
+| Orange, Explain (étape 12) | P = 1.0 | montant +0.33, nuit +0.17 (0.089 + 0.084) | probabilité | approchée (SHAP échantillonné) | sans code |
+| H2O GBM (étape 13) | P = 0.998 | montant +3.93, nuit +2.60 | log-cote | exacte (contributions TreeSHAP) | Python + plateforme Java |
+
+Valeurs du TP pour comparaison : forêt + SHAP 0.890 (nuit +0.37, montant +0.36) ; forêt + LIME
+0.890 (montant +0.45, nuit +0.21) ; EBM 0.984 (montant +5.69, nuit +4.37) ; Orange 0.91
+(montant +0.38, nuit +0.36) ; H2O XGBoost 0.975 (nuit +3.38, montant +3.02).
+
+Conclusion : les cinq outils désignent **les deux mêmes causes, le montant et l'heure
+de nuit**, toujours dans le même ordre chez nous (montant d'abord). Les valeurs ne se comparent
+pas d'un outil à l'autre : SHAP donne des écarts de probabilité, l'EBM et H2O des log-cotes,
+LIME les poids d'un modèle linéaire local. Ce qui est comparable, c'est le classement et le
+signe des contributions. Sur ces points, l'explication est robuste ; l'effet de l'ancienneté
+(négatif pour Mme Benali dans tous les outils) l'est aussi, freq_24h ne l'est pas (LIME).
 
 ## Questions du compte rendu
 
-_À compléter en fin de TP._
+**1. Rédigez la phrase destinée à Mme Benali, puis le contrefactuel que vous lui proposeriez.
+Pourquoi pas « ayez 92 mois d'ancienneté » ?**
+
+Phrase : « Votre paiement de 1 800 MAD a été suspendu pour vérification surtout parce que son
+montant est élevé et qu'il a été effectué de nuit. »
+
+Contrefactuel proposé : « Un paiement de 210 MAD ou moins n'aurait pas été suspendu. » (Sur nos
+données, payer le même montant de jour ne suffit pas : P passe seulement de 1.0 à 0.985 ; on ne
+le propose donc pas comme solution.)
+
+Pourquoi pas « ayez 92 mois d'ancienneté » : un contrefactuel doit être **actionnable** ; la
+cliente ne peut pas vieillir son compte, la phrase serait inutile et vexante (« revenez dans cinq
+ans »). Elle ressemble aussi à une discrimination envers les nouveaux clients. Et sur nos
+données, ce contrefactuel n'existe même pas : le risque augmente avec l'ancienneté, aucune valeur
+entre 30 et 120 mois ne fait passer sous 0.5.
+
+**2. MDI, permutation et SHAP global donnent-ils le même classement ? Expliquez la différence
+sur `nuit` entre MDI (0,093) et permutation (0,193).**
+
+Chez nous, les trois donnent **le même classement** : montant > anciennete > freq_24h > nuit
+(MDI 0.537 / 0.230 / 0.151 / 0.082 ; permutation 0.250 / 0.103 / 0.095 / 0.052 ; SHAP
+0.257 / 0.147 / 0.115 / 0.082). Dans le TP, nuit est sous-estimée par le MDI (0.093, dernière)
+mais pèse 0.193 en permutation.
+
+Raison : le MDI additionne la baisse d'impureté à chaque coupure dans les arbres, sur les
+données d'entraînement. Une variable continue comme le montant offre des centaines de seuils
+possibles et est choisie très souvent, même pour de petits gains ; `nuit` est binaire, elle
+n'offre qu'une coupure par branche : le MDI la sous-estime structurellement. La permutation
+mesure ce que le modèle perd réellement (en F1, sur le jeu de test) quand on brouille la variable :
+nuit, même utilisée rarement, change beaucoup de décisions, d'où une importance double. Le MDI
+est biaisé en faveur des variables à nombreuses valeurs ; la permutation et SHAP non.
+
+**3. LIME : quelles contributions sont stables, lesquelles changent de signe ? Quelle règle
+adopter avant de communiquer une explication à un client ?**
+
+Stables (même signe pour les 5 graines et les deux tailles de voisinage) : montant
+(+0.46 à +0.52), nuit (+0.23 à +0.33) et, chez nous, anciennete (−0.05 à −0.11). Instable :
+**freq_24h**, qui change de signe selon la graine avec 500 comme avec 2 000 voisins (−0.049 à
++0.025).
+
+Règle : avant de communiquer, répéter l'explication (plusieurs graines, plusieurs tailles de
+voisinage, et si possible une deuxième méthode comme SHAP) et **ne communiquer que les
+contributions dont le signe est stable et qui concordent entre méthodes** ; ne jamais citer une
+variable dont l'effet change de signe. Pour Mme Benali : le montant et l'heure de nuit.
+
+**4. À l'étape 7, quelle information a révélé la fuite, et pourquoi un F1 de 0,93 aurait-il
+dû alerter ?**
+
+C'est l'**importance par permutation** qui a révélé la fuite : `statut_enquete` arrive en tête
+(0.238 chez nous, 0.754 dans le TP), loin devant le montant, alors que c'est une information
+connue seulement après l'enquête, donc absente au moment du paiement.
+
+Le F1 aurait dû alerter car le gain est brutal (0.8636 → 0.9323 dans le TP ; 0.9223 → 0.9857
+chez nous) sans aucune nouvelle information métier légitime : une seule colonne ne fait pas
+gagner autant en détection de fraude, sauf si elle contient la réponse. Un score « trop beau »
+est un symptôme de fuite à vérifier avant de s'en réjouir.
+
+**5. La logistique avec log(montant) atteint 0,8593 contre 0,8636 pour la forêt. Quel modèle
+mettriez-vous en production pour bloquer des paiements, et pourquoi ?**
+
+Chez nous, l'écart est même inversé : logistique + log(montant) **0.9253**, forêt 0.9223.
+Je mettrais en production la **logistique avec log(montant)** (ou l'EBM, 0.9213) :
+- performance équivalente (écart < 0.005 dans un sens ou dans l'autre) ;
+- explication exacte et simple : chaque coefficient se lit en multiplicateur de cote ; on peut
+  justifier un blocage à la cliente et au régulateur (loi 09-08) ;
+- comportement prévisible et monotone, facile à auditer et à contrôler (un humain peut vérifier
+  qu'aucune variable n'agit dans un sens absurde) ;
+- modèle léger et rapide à servir.
+
+La forêt n'apporte rien qui justifie de perdre cette lisibilité. Dans tous les cas, le modèle
+signale pour vérification humaine ; il ne bloque pas définitivement.
+
+**6. Le modèle ne voit pas le groupe. Pourquoi les clients honnêtes du groupe B ont-ils deux
+fois plus de fausses alertes ? Quelle métrique d'équité choisiriez-vous, et pourquoi ?**
+
+Parce que le groupe est **corrélé à une variable que le modèle voit** : l'ancienneté. Le groupe B
+est surtout composé de clients récents ; dans le TP, le modèle juge les comptes récents plus
+risqués, donc les clients honnêtes de B sont plus souvent alertés : l'ancienneté sert de
+**variable proxy** du groupe. Retirer la variable sensible ne suffit pas à rendre un modèle
+équitable.
+
+Chez nous, l'effet est inversé (A : 11,1 % de fausses alertes, B : 9,6 %) parce que notre modèle
+juge au contraire les comptes anciens plus risqués : le même mécanisme proxy, dans l'autre sens.
+
+Métrique : l'**égalité des taux de faux positifs** (écart de fausses alertes, `false_positive_rate`)
+— c'est le préjudice subi par un client honnête (paiement suspendu, appel de la banque).
+Le taux d'alerte (parité démographique) n'est pas adapté ici, car les taux réels de fraude
+diffèrent entre groupes (58,8 % / 50,6 % chez nous) : exiger le même taux d'alerte obligerait
+à mal détecter dans l'un des groupes. On suit aussi le rappel par groupe (égalité des chances),
+pour vérifier que les fraudes sont aussi bien détectées partout (92,8 % / 92,4 %).
+
+**7. Orange partage la contribution de `nuit` entre deux colonnes et H2O donne des log-cotes :
+comment comparer honnêtement des explications venant d'outils différents ?**
+
+- Comparer ce qui est comparable : le **classement** des variables et le **signe** des
+  contributions, pas les valeurs brutes.
+- Ramener les explications à la **même échelle** : regrouper les colonnes issues d'une même
+  variable (nuit=0 + nuit=1 → nuit) ; convertir les log-cotes en probabilité (fonction
+  logistique sur la somme) ou comparer des parts relatives (contribution / somme des valeurs
+  absolues).
+- Vérifier que l'on explique le **même modèle** et la **même classe** : Orange explique sa
+  propre forêt de 100 arbres sur un autre découpage, H2O un GBM (XGBoost dans le TP), l'EBM son
+  propre modèle ; des écarts de valeur sont attendus.
+- Vérifier pour chaque outil la propriété d'efficacité (base + contributions = prédiction) et
+  noter si l'explication est exacte ou approchée.
+- Conclure sur les points d'accord : ici tous les outils désignent le montant et la nuit.
+
+**8. Le garde-fou 1 de l'étape 14 repère `statut_enquete` par son nom. Si la colonne fautive
+s'appelait `montant_verifie`, quel garde-fou la détecterait encore ? Calculez la part de la
+variable en tête.**
+
+Le garde-fou 1 est une **liste blanche** : `montant_verifie` n'est pas dans `AUTORISEES`, il
+serait donc encore refusé tel que le script est écrit. Le vrai risque est qu'un nom rassurant
+pousse quelqu'un à l'**ajouter à la liste** sans vérifier quand l'information est connue ; le
+garde-fou 1 ne la détecterait alors plus. Il ne reste que le garde-fou 2 (une variable écrase
+les autres).
+
+Part de la variable en tête (importances de l'étape 7) :
+- TP : 0.754 / (0.754 + 0.285 + 0.056 + 0.046 + 0.045) = 0.754 / 1.186 ≈ **64 %** > 60 % :
+  le garde-fou 2 la détecte.
+- Nous : 0.238 / (0.238 + 0.112 + 0.031 + 0.018 + 0.007) = 0.238 / 0.406 ≈ **59 %** < 60 % :
+  le garde-fou 2 **ne la détecterait pas**, de justesse.
+
+Conclusion : un seuil fixe est fragile ; il faut combiner plusieurs contrôles (liste blanche
+tenue par le métier avec la date de disponibilité de chaque variable, part de la première
+variable, saut de F1 anormal par rapport à la version précédente, comparaison avec les
+importances du modèle en production).
+
+**9. Quels éléments de ce TP permettraient de reconstituer la décision de Mme Benali dans six
+mois ?**
+
+- La **version exacte du modèle** (`models/model.pkl`, suivi par DVC, paramètres 300 / 12 dans
+  `params.yaml`) et des **données** (`transactions.csv`, version DVC, découpage
+  `random_state=42`).
+- Le **code** versionné dans Git (commit `40b6c29` : `src/xai_*.py`, `contrefactuel.py`,
+  `lisibles.py`...) et les **versions des bibliothèques** (shap 0.51.0, scikit-learn 1.9.1,
+  `pip freeze`).
+- Le **run MLflow** `xai-foret-v1` (expérience `tp8-explicabilite`) : `shap_benali.png`, les
+  graphiques globaux, `MODEL_CARD.md`, la métrique d'équité et le tag de revue.
+- Le **dossier lui-même** (1 800 MAD, 30 mois, 4 transactions, nuit) avec la prédiction (1.0),
+  l'explication SHAP et le contrefactuel communiqués, horodatés.
+- Les **exécutions Prefect** du garde-fou (`papaya-manul`, accepté) qui prouvent que le modèle a
+  été contrôlé avant usage.
+- La **fiche modèle** (usage prévu, usages exclus, limites connues).
+
+Avec TreeExplainer (exact et déterministe), le même modèle et le même dossier redonnent
+exactement la même explication ; pour LIME, il faudrait aussi conserver la graine et la taille du
+voisinage.
