@@ -1,0 +1,876 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,array,enumitem,parskip,listings,needspace,textcomp}
+\DisableLigatures[-]{encoding=T1,family=tt*}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\definecolor{vert}{HTML}{0F7B55}
+\definecolor{orangef}{HTML}{B85C00}
+\emergencystretch=3em
+\setlist{nosep,leftmargin=1.4em}
+\newcommand{\code}[1]{{\ttfamily\small\detokenize{#1}}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+% \question{numero}{enonce}
+\newcommand{\question}[2]{\needspace{7\baselineskip}\begin{tcolorbox}[enhanced,colback=vert!6,colframe=vert,boxrule=0pt,leftrule=3pt,arc=1pt,
+  left=6pt,right=6pt,top=3pt,bottom=3pt,before skip=12pt,after skip=5pt]\textbf{\textcolor{vert}{#1.}} \textbf{#2}\end{tcolorbox}\nopagebreak}
+\newtcolorbox{mesure}{enhanced,colback=orangef!5,colframe=orangef,boxrule=0pt,leftrule=3pt,arc=1pt,
+  left=6pt,right=6pt,top=3pt,bottom=3pt,before upper={\textbf{\textcolor{orangef}{Sur notre poste.}}\ },before skip=6pt,after skip=6pt}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=single,rulecolor=\color{vert!40},columns=fullflexible,keepspaces=true,upquote=true,literate={~}{{\textasciitilde}}1,aboveskip=8pt,showstringspaces=false}
+\title{\textbf{MLOps : réponses aux questions des 11 TP}}
+\author{Omar Zouhairi}
+\date{Décembre 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section*{À lire d'abord : nos chiffres et ceux des fiches}
+\addcontentsline{toc}{section}{À lire d'abord : nos chiffres et ceux des fiches}
+
+Les encadrés « Sur notre poste » donnent nos propres mesures. Elles diffèrent souvent de celles des fiches, pour une
+raison précise : un \textbf{signe} dans \code{donnees.py}, le script du TP 1 qui fabrique les données.
+
+\begin{center}
+\begin{tabular}{L{4.6cm}L{4.9cm}L{4.9cm}}
+\toprule
+ & \textbf{Fiche} & \textbf{Notre fichier} \\
+\midrule
+Terme du score & \code{- anciennete/60} & \code{+ anciennete/60} \\
+Sens & un compte ancien est moins risqué & un compte ancien est plus risqué \\
+Taux de fraude & 11,4 \% & 55,4 \% \\
+F1 de la forêt (300 arbres, prof. 12) & 0,8636 & 0,9223 \\
+F1 avec \code{stratify} & 0,7849 & 0,9220 \\
+P(fraude) de M\textsuperscript{me} Benali & 0,8899 & 1,0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Vérification.} En remettant le signe « $-$ », avec la même graine (7), nous retrouvons exactement les valeurs des
+fiches : 11,4 \% de fraudes, F1 de 0,8549 / 0,8636 / 0,8669, 0,7849 avec \code{stratify}, 0,8899 pour M\textsuperscript{me}
+Benali. Les méthodes et les raisonnements restent donc valables ; seules les valeurs changent. C'est aussi une leçon de
+MLOps : une petite erreur dans les données ne provoque aucun message d'erreur, et le F1 plus élevé (0,92) semblait même
+être une bonne nouvelle.
+
+\newpage
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 1 -- Découverte de la boîte à outils MLOps}
+
+\question{1}{Quelle différence faites-vous entre un paramètre et une métrique dans MLflow ? Donnez un exemple de chaque.}
+Un \textbf{paramètre} est un réglage choisi \emph{avant} l'entraînement : c'est une entrée. Exemple :
+\code{max_depth = 12}. Une \textbf{métrique} est un nombre mesuré \emph{après} : c'est un résultat. Exemple :
+\code{f1_test}. On change les paramètres pour améliorer les métriques, et on trie les exécutions sur une métrique.
+\begin{mesure}\code{n_estimators = 300}, \code{max_depth = 12} (paramètres) donnent \code{f1_test} = 0,9223 (métrique).\end{mesure}
+
+\question{2}{Deux exécutions ont un F1 très proche mais des durées très différentes. Laquelle promouvez-vous, et pourquoi ?}
+La plus rapide, car l'écart de F1 n'est pas significatif alors que l'écart de coût est réel : il se paie à chaque
+réentraînement, et un modèle plus gros est souvent aussi plus lent à servir. Avant de décider, on vérifie que la plus
+rapide n'est pas moins bonne sur l'erreur qui coûte cher (le rappel des fraudes).
+\begin{mesure}300 arbres, profondeur 12 : F1 0,9223 en 6,9 s ; 600 arbres, profondeur 24 : F1 0,9205 en 11,2 s. On garde la
+première : elle est plus rapide et au moins aussi bonne.\end{mesure}
+
+\question{3}{À quoi sert l'alias production plutôt que le numéro de version dans le code du service d'inférence ?}
+Le code charge \code{models:/fraude-tp1@production}, sans numéro. Pour changer de modèle, on déplace l'alias dans le
+registre : le code du service n'est pas modifié. Le retour en arrière se fait de la même façon. Un service qui garde le
+modèle en mémoire doit toutefois le recharger (ou être redémarré) pour prendre la nouvelle version.
+
+\question{4}{Que contient exactement le fichier .dvc, et pourquoi Git ne doit-il pas suivre le CSV lui-même ?}
+C'est un petit fichier texte, un \textbf{pointeur}. Il contient l'empreinte md5 du contenu, la taille en octets, le type
+d'empreinte et le nom du fichier. Git ne doit pas suivre le CSV, car il garde pour toujours chaque version dans
+l'historique : le dépôt grossit et chaque clone télécharge tout. Git suit donc le pointeur, et DVC garde le contenu.
+\begin{mesure}\code{md5: 0d4092f4a686009b57875e2e6d49cc5b}, \code{size: 85902}, \code{hash: md5}, \code{path: transactions.csv}.\end{mesure}
+
+\question{5}{Citez deux informations qu'il faudrait journaliser en plus pour qu'une exécution soit vraiment reproductible.}
+\begin{enumerate}
+\item \textbf{La version des données} : l'empreinte md5 du fichier \code{.dvc}. Les mêmes paramètres sur d'autres données
+donnent un autre modèle.
+\item \textbf{La version du code} : le commit Git.
+\end{enumerate}
+On peut ajouter les versions exactes des bibliothèques (\code{pip freeze}) et les graines aléatoires. Notre erreur de signe
+le montre : avec l'empreinte des données, l'écart avec la fiche aurait été visible très tôt.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 2 -- Un pipeline MLOps simple}
+
+\question{1}{Pourquoi l'étape d'entraînement ne doit-elle jamais refaire elle-même le découpage train / test ?}
+Si l'entraînement refait le découpage, des lignes du jeu de test peuvent se retrouver dans l'apprentissage. Le modèle
+serait alors évalué sur des lignes déjà vues, et le F1 serait trop beau (fuite de données). Avec un découpage fait une
+seule fois par \code{preparer.py} et écrit sur disque, toutes les étapes travaillent sur les mêmes lignes et les
+exécutions restent comparables.
+
+\question{2}{Quel intérêt y a-t-il à structurer les exécutions en parent et enfants plutôt qu'en une seule ?}
+L'exécution parente résume le pipeline entier (paramètres, F1, décision) ; chaque enfant correspond à une étape, avec sa
+durée et son statut. On voit tout de suite quelle étape a échoué et laquelle prend du temps, sans mélanger les
+informations.
+\begin{mesure}Un pipeline de 32,3 s, dont : préparer 3,0 s, entraîner 4,9 s, évaluer 4,2 s. Le reste comprend
+l'enregistrement du modèle dans MLflow, fait par l'exécution parente.\end{mesure}
+
+\question{3}{Le seuil de validation est fixé à 0,82. Comment le choisiriez-vous dans un vrai projet ?}
+Je partirais de trois repères :
+\begin{itemize}
+\item \textbf{le modèle en production} : le nouveau doit faire au moins aussi bien sur le même jeu de test ;
+\item \textbf{une référence simple} : il doit battre nettement une règle triviale ;
+\item \textbf{le coût métier} : combien coûtent une fraude manquée et une fausse alerte, et combien d'alertes l'équipe peut
+traiter (voir le défi 2).
+\end{itemize}
+Il faut aussi tenir compte du hasard du découpage (question 6), et revoir le seuil quand les données changent.
+\begin{mesure}Avec 55,4 \% de fraudes, répondre toujours « fraude » donne déjà un F1 d'environ 0,72, et des arbres de
+profondeur 2 passent le seuil (0,8335). Seule la profondeur 1 a été refusée (0,798). Le seuil de 0,82, pensé pour les
+données de la fiche, est donc trop facile pour les nôtres.\end{mesure}
+
+\question{4}{Que se passe-t-il si deux étudiants lancent le pipeline avec des params.yaml différents sans le versionner ?}
+Ils obtiennent deux modèles différents avec le même code, sans pouvoir expliquer l'écart ni refaire celui de l'autre.
+Chacun croit avoir « le » résultat du projet. MLflow limite le problème, car \code{pipeline.py} journalise les réglages de
+préparation et d'entraînement ; mais le seuil de validation, lui, n'y est pas enregistré. La solution : versionner
+\code{params.yaml} avec Git et noter le commit dans chaque exécution.
+
+\question{5}{Quelle étape du pipeline serait la plus coûteuse sur un vrai jeu de données, et que cela implique-t-il ?}
+En général l'entraînement, surtout avec une recherche de réglages ; avec des données très volumineuses, la préparation
+(lecture, jointures, nettoyage) peut passer devant. Cela implique :
+\begin{itemize}
+\item de ne pas la rejouer sans raison : c'est le rôle du cache de DVC (TP 4) ;
+\item de vérifier les données \emph{avant}, pour ne pas payer un entraînement inutile (défi 3) ;
+\item de prévoir une machine adaptée et une planification aux heures creuses (TP 7).
+\end{itemize}
+
+\question{6}{Avec stratify=df['fraude'], le F1 passe de 0,8636 à 0,7849. Le modèle est-il devenu moins bon ? Que mesure-t-on réellement ?}
+Non. L'algorithme et ses réglages sont les mêmes ; ce sont les lignes d'apprentissage et de test qui ont changé. On mesure
+la performance \textbf{sur un découpage précis}, donc avec une part de hasard. Elle est grande ici, car le test ne contient
+que 134 fraudes (142 avec \code{stratify}) : quelques fraudes difficiles suffisent à déplacer le F1.
+
+Nous l'avons vérifié sur les données de la fiche, avec les mêmes réglages et dix découpages différents : le F1 va de
+\textbf{0,767 à 0,845}, avec une moyenne de 0,814. La valeur 0,7849 est donc normale, et 0,8636 était un découpage
+favorable. Pour comparer deux modèles, il faut le même découpage, ou mieux une validation croisée avec moyenne et écart.
+\begin{mesure}Avec 698 fraudes dans le test, le F1 bouge beaucoup moins : 0,9223 sans \code{stratify}, 0,9220 avec ;
+entre 0,908 et 0,925 sur dix découpages.\end{mesure}
+
+\subsection*{Les quatre défis}
+\addcontentsline{toc}{subsection}{Les quatre défis}
+Les défis 1 à 3 ont été calculés sur nos données \emph{et} sur celles de la fiche (signe corrigé), sans modifier le projet.
+
+\question{Défi 1}{Le meilleur modèle sous contraintes : au plus 2 Mo et trois fois plus rapide que le modèle de base.}
+L'indice de la fiche est la règle qui a généré les données : elle utilise $\log_{10}$(montant) et elle est linéaire. Une
+\textbf{régression logistique sur log(montant)} lui correspond donc très bien.
+\begin{center}\small
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{\textbf{Nos données}} & \multicolumn{3}{c}{\textbf{Données de la fiche}} \\
+Modèle & F1 & Taille & Latence & F1 & Taille & Latence \\
+\midrule
+Forêt 300 / 12 (base) & 0,9223 & 14,87 Mo & 35,8 ms & 0,8636 & 8,15 Mo & 29,8 ms \\
+Forêt 60 / 14 & 0,9222 & 3,28 Mo & 7,4 ms & 0,8615 & 1,65 Mo & 6,7 ms \\
+\textbf{Logistique + log} & \textbf{0,9253} & \textbf{0,003 Mo} & \textbf{1,8 ms} & 0,8593 & 0,003 Mo & 2,1 ms \\
+\bottomrule
+\end{tabular}
+\end{center}
+Sur nos données, la logistique gagne sur les trois critères ; la forêt 60 / 14 y dépasse 2 Mo et serait refusée. Sur celles
+de la fiche, la petite forêt a un F1 à peine plus haut (0,002, non significatif). Leçon : une bonne variable vaut mieux
+qu'un modèle plus gros.
+
+\question{Défi 2}{Le seuil qui coûte le moins cher (fraude manquée : 1 000 MAD ; fausse alerte : 50 MAD).}
+\begin{center}\small
+\begin{tabular}{L{5.6cm}rrrr}
+\toprule
+ & Seuil & Coût (MAD) & Fraudes manquées & Fausses alertes \\
+\midrule
+Nos données, seuil de départ & 0,50 & 53 900 & 51 & 58 \\
+Nos données, meilleur sur le test & 0,05 & 18 300 & 8 & 206 \\
+\textbf{Nos données, choisi sur l'apprentissage} & \textbf{0,08} & \textbf{20 950} & \textbf{12} & \textbf{179} \\
+\midrule
+Fiche, seuil de départ & 0,50 & 20 800 & 20 & 16 \\
+Fiche, meilleur sur le test & 0,06 & 7 600 & 2 & 112 \\
+Fiche, choisi sur l'apprentissage & 0,05 & 8 100 & 2 & 122 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Le bon seuil est très bas, et la théorie l'annonce : il vaut mieux alerter dès que la probabilité dépasse
+$50 / (1000 + 50) \approx 0{,}05$. Choisir le seuil sur le jeu de test est trop optimiste ; la ligne en gras l'a choisi par
+validation croisée sur l'apprentissage, puis l'a mesuré une seule fois sur le test.
+
+\textbf{Économie :} 53 900 $-$ 20 950 = \textbf{32 950 MAD} sur 1 250 transactions. \textbf{Son prix :} l'équipe reçoit 179
+fausses alertes au lieu de 58, soit trois fois plus de clients honnêtes à rappeler ; il faut vérifier qu'elle peut les traiter.
+
+\question{Défi 3}{Le pipeline qui refuse les mauvaises données.}
+\begin{lstlisting}[language=Python]
+attendues = ['montant', 'anciennete', 'freq_24h', 'nuit', 'fraude']
+absentes = [c for c in attendues if c not in df.columns]
+if absentes:                                   # inutile de continuer sans les colonnes
+    print('VALIDATION ECHOUEE\n - colonnes absentes :', absentes); sys.exit(1)
+n = int(df[attendues].isna().sum().sum())
+if n: erreurs.append(f'valeurs manquantes : {n}')
+if (df['montant'] <= 0).any():
+    erreurs.append(f"montants <= 0 : {int((df['montant'] <= 0).sum())} lignes")
+if (~df['nuit'].isin([0, 1])).any(): erreurs.append('nuit doit valoir 0 ou 1')
+if (df['freq_24h'] < 1).any(): erreurs.append('freq_24h doit valoir au moins 1')
+if not 0.01 <= df['fraude'].mean() <= 0.50:
+    erreurs.append(f"taux de fraude {df['fraude'].mean():.1%} hors de [1 %, 50 %]")
+\end{lstlisting}
+Sur les données de la fiche, le fichier normal passe et le fichier corrompu est refusé avec les trois messages attendus
+(25 valeurs manquantes, 40 montants négatifs, \code{nuit} invalide). On ajoute ensuite \code{'valider'} en tête de la liste
+des étapes de \code{pipeline.py} : le code de sortie 1 arrête tout avant l'entraînement.
+\begin{mesure}Ce contrôle \textbf{refuse notre fichier normal} : « taux de fraude 55.4\% hors de [1 \%, 50 \%] ». Il aurait
+donc détecté notre erreur de signe dès le TP 2. C'est la meilleure preuve de son utilité.\end{mesure}
+
+\question{Défi 4}{La reproductibilité croisée.}
+Nous n'avons pas fait l'essai avec un autre binôme. En examinant notre dépôt, voici ce qui empêcherait un collègue de
+réussir du premier coup :
+\begin{itemize}
+\item \code{pipeline.py}, \code{params.yaml}, \code{MLproject}, \code{dvc.yaml}, \code{dvc.lock} et \code{donnees.py} ne sont
+pas encore suivis par Git : il ne les recevrait pas ;
+\item il n'y a pas de \code{requirements.txt} à la racine, et \code{MLproject} ne décrit aucun environnement ;
+\item le stockage DVC est {\ttfamily\small C:\textbackslash dvcstore}, un dossier de notre poste : \code{dvc pull} échouerait chez lui ;
+\item le serveur MLflow doit déjà tourner sur \code{127.0.0.1:5000}.
+\end{itemize}
+Corrections : commiter ces fichiers, figer les versions, utiliser un stockage DVC partagé, documenter le démarrage de MLflow.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 3 -- Modèles et artefacts dans MLflow}
+
+\question{1}{Citez trois éléments contenus dans le dossier model en plus du fichier sérialisé, et leur utilité.}
+\begin{itemize}
+\item \textbf{\code{MLmodel}} : la fiche d'identité. Il indique comment charger le modèle (les \emph{flavors}
+\code{sklearn} et \code{python_function}) et sa signature, c'est-à-dire les colonnes attendues et leur type.
+\item \textbf{\code{requirements.txt}} : les bibliothèques et leurs versions, à installer avec pip.
+\item \textbf{\code{python_env.yaml}} (ou \code{conda.yaml}) : la version de Python et l'environnement à recréer.
+\end{itemize}
+Avec \code{input_example}, on garde aussi un exemple d'entrée valide, utile pour tester le service.
+
+\question{2}{Quelle est la différence entre une version et un alias ? Pourquoi le service d'inférence utilise-t-il un alias ?}
+Une \textbf{version} est un numéro fixe qui désigne toujours le même modèle. Un \textbf{alias} est une étiquette mobile que
+l'on place sur une version. Le service utilise l'alias parce que son code ne change alors jamais : déplacer
+\code{production} de la version 1 à la version 2, ou revenir en arrière, se fait dans le registre, sans rien reconstruire.
+
+\question{3}{Vous devez expliquer une décision prise il y a six mois. Quelles informations journalisées mobilisez-vous ?}
+Je remonte la chaîne dans cet ordre :
+\begin{enumerate}
+\item \textbf{quelle version} servait ce jour-là (numéro écrit dans le journal du service, description dans le registre) ;
+\item \textbf{l'exécution MLflow} de cette version : paramètres, métriques, matrice de confusion, importances ;
+\item \textbf{le commit Git et la version des données}, en tags, pour retrouver le code et le jeu de données ;
+\item \textbf{l'environnement} (\code{requirements.txt}), pour recharger le modèle et refaire la prédiction.
+\end{enumerate}
+Il faut aussi avoir conservé les entrées de la transaction : MLflow ne les garde pas. C'est le rôle de la base métier (TP 11).
+
+\question{4}{Pourquoi journaliser le commit Git et la version du jeu de données comme tags de l'exécution ?}
+Parce qu'un modèle résulte de trois choses : le code, les données et les réglages. MLflow garde déjà les réglages ; les deux
+tags ajoutent ce qui manque pour refaire le même entraînement. Ce sont des tags et non des métriques, car ce
+sont des étiquettes : elles servent à filtrer et à retrouver une exécution.
+
+\question{5}{Quel est l'intérêt de la signature du modèle pour l'équipe qui développera l'API au TP 10 ?}
+C'est un \textbf{contrat écrit} : le nom et le type de chaque colonne attendue. L'équipe sait quoi envoyer sans lire le code
+d'entraînement, peut en déduire le schéma de l'API, et une colonne absente est refusée avec un message clair au lieu d'une
+erreur incompréhensible. La signature ne vérifie que la forme : un montant de $-5$ est un nombre valide pour elle. Les
+bornes sont ajoutées au TP 10.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 4 -- Versionner les données avec DVC}
+
+\question{1}{Pourquoi la taille du dépôt .git ne redescend-elle pas après suppression du gros fichier ?}
+Parce que Git est fait pour ne rien oublier : le contenu a été enregistré dans \code{.git} au moment du commit, et le
+supprimer du dossier de travail n'y touche pas. Même après \code{git reset --hard}, l'objet reste sur le disque, encore
+référencé par le journal local (\emph{reflog}) jusqu'à un nettoyage. Si le commit a été partagé, le
+fichier reste dans l'historique et chaque clone le télécharge. Dans la fiche, \code{.git} reste à 35 Mo.
+
+\question{2}{Que contient le fichier .dvc, et où se trouvent réellement les données ?}
+Le fichier \code{.dvc} contient l'empreinte md5, la taille et le nom du fichier : environ 97 octets. Les données se trouvent à
+trois endroits :
+\begin{itemize}
+\item le dossier de travail (\code{data/transactions.csv}), ignoré par Git ;
+\item le cache local \code{.dvc/cache}, rangé par empreinte ;
+\item le stockage distant, après \code{dvc push} : ici {\ttfamily\small C:\textbackslash dvcstore}.
+\end{itemize}
+
+\question{3}{Un collègue lance git checkout v1 mais oublie dvc checkout. Que risque-t-il concrètement ?}
+Il a le code et le pointeur de la version 1, mais le CSV de la version 2 est toujours dans son dossier. Rien ne plante :
+il entraîne un modèle sur les mauvaises données et croit étudier la version 1. Dans la fiche, la première ligne afficherait
+441,14 au lieu de 339,34. C'est une erreur silencieuse. \code{dvc status} la signale, et \code{dvc install} l'évite en
+lançant \code{dvc checkout} automatiquement après chaque \code{git checkout}.
+
+\question{4}{Vous modifiez uniquement max\_depth. Pourquoi l'étape de préparation n'est-elle pas rejouée ?}
+Dans \code{dvc.yaml}, l'étape \code{preparer} déclare dépendre de son script, du CSV et de \code{preparation.test_size}.
+\code{max_depth} n'en fait pas partie. DVC compare les empreintes et les valeurs à celles de \code{dvc.lock} : rien n'a
+changé pour \code{preparer}, il la saute. \code{entrainer} dépend de \code{max_depth}, donc elle est rejouée, puis
+\code{evaluer}, car \code{model.pkl} a changé.
+
+Attention : DVC ne surveille que ce qu'on déclare. Notre \code{dvc.yaml}, comme celui de la fiche, ne cite pas
+\code{preparation.random_state} ; si on changeait cette graine, la préparation ne serait \emph{pas} rejouée. Il faudrait
+l'ajouter.
+
+\question{5}{DVC et MLflow se recouvrent-ils ? Précisez ce que chacun apporte et pourquoi on utilise les deux.}
+Un peu : les deux savent comparer des essais, avec leurs réglages et leurs métriques. Mais leur rôle principal diffère.
+\begin{center}
+\begin{tabular}{L{2.2cm}L{6cm}L{6cm}}
+\toprule
+ & \textbf{DVC} & \textbf{MLflow} \\
+\midrule
+Apporte & versions des données, pipeline rejouable, cache & suivi des essais, artefacts, registre, alias, service \\
+Répond à & « avec quelles données et quelles étapes ? » & « quel essai est le meilleur, quelle version est servie ? » \\
+Vit dans & le dépôt Git & un serveur avec une interface web \\
+\bottomrule
+\end{tabular}
+\end{center}
+On utilise les deux pour avoir la chaîne complète : données et code (DVC et Git), puis résultats et modèle servi (MLflow).
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 5 -- AutoML et low-code}
+Les valeurs de cette partie sont celles de la fiche : nous n'avons pas retrouvé de relevé de nos propres mesures pour ce TP.
+
+\question{1}{Dans Orange, le kNN obtient 0,904 d'exactitude (CA) mais 0,478 de F1. Expliquez cet écart, puis pourquoi la normalisation le fait passer à 0,780.}
+\textbf{L'écart.} Il n'y a que 11 \% de fraudes. Répondre toujours « pas de fraude » donne déjà 0,886 d'exactitude sans
+rien détecter : 0,904 est donc à peine mieux. Le F1 regarde seulement la classe fraude ; le rappel du kNN y est de 0,387,
+c'est-à-dire que six fraudes sur dix sont manquées.
+
+\textbf{La normalisation.} Le kNN cherche les voisins les plus proches avec une distance. Le montant va jusqu'à des milliers
+de dirhams, alors que \code{nuit} vaut 0 ou 1 : sans normalisation, la distance dépend presque uniquement du montant. Après
+centrage et réduction, les quatre variables comptent à la même échelle, les voisins se ressemblent vraiment, et le F1 monte à
+0,780. Les arbres, eux, n'en ont pas besoin : ils comparent une variable à la fois à un seuil.
+
+\question{2}{Sans « Replicable training », le F1 de la forêt aléatoire change d'une exécution à l'autre. Pourquoi est-ce un problème en MLOps ? Citez le réglage équivalent dans KNIME et dans scikit-learn / FLAML.}
+Dans la fiche, le F1 passe de 0,806 à 0,821 sans rien changer. On ne peut alors plus savoir si un progrès vient d'un réglage
+ou du hasard, ni reconstruire le modèle en production, et une règle de qualité peut accepter ou refuser par chance.
+
+Équivalents : \textbf{KNIME}, « Use static random seed » (et la graine fixe dans le Table Partitioner) ;
+\textbf{scikit-learn}, \code{random_state=42} ; \textbf{FLAML}, \code{seed=42}, avec un budget en nombre d'essais
+(\code{max_iter}) plutôt qu'en secondes, car un budget en temps dépend de la vitesse du poste.
+
+\question{3}{Matrice du Gradient Boosting (Orange) : 29 fraudes manquées, 15 fausses alertes. Laquelle de ces erreurs coûte le plus cher à une banque ? Quel réglage permettrait de déplacer l'équilibre ?}
+La fraude manquée : la banque perd l'argent et la confiance du client, alors qu'une fausse alerte coûte une vérification.
+Avec les coûts du TP 2, les 29 fraudes manquées coûtent 29 000 MAD et les 15 fausses alertes 750 MAD.
+
+Le réglage est le \textbf{seuil de décision} : en le baissant sous 0,5, on détecte plus de fraudes mais on crée plus de
+fausses alertes. La courbe ROC (widget ROC Analysis) aide à le choisir. On peut aussi donner plus de poids à la classe
+fraude pendant l'entraînement.
+
+\question{4}{Pourquoi KNIME exige-t-il le nœud Number to String ? Quel est le geste équivalent dans Orange, et que se passe-t-il si on l'oublie ?}
+Dans le CSV, \code{fraude} vaut 0 ou 1 : KNIME y voit une quantité, alors que ses nœuds de classification demandent une
+catégorie. \textbf{Number to String} transforme 0 et 1 en deux étiquettes. Dans \textbf{Orange}, on règle le type de la
+colonne \code{fraude} sur \emph{categorical} (et son rôle sur \emph{target}) dans le widget File.
+
+Si on l'oublie, dans KNIME la colonne n'apparaît pas dans la liste « Target column ». Dans Orange, une cible restée
+numérique est traitée comme une régression : on n'obtient ni F1 ni matrice de confusion.
+
+\question{5}{Comparez le composant AutoML de KNIME et FLAML : qu'est-ce qui est automatisé, qu'est-ce qui reste à votre charge, et quelle trace de la recherche chacun laisse-t-il ?}
+\begin{center}
+\begin{tabular}{L{2.5cm}L{5.8cm}L{5.8cm}}
+\toprule
+ & \textbf{Composant AutoML de KNIME} & \textbf{FLAML} \\
+\midrule
+Automatisé & préparation, partage 80/20, réglage par validation croisée, choix du meilleur modèle, workflow de
+déploiement & choix de la famille de modèles et de ses réglages, dans un budget donné \\
+\addlinespace
+À notre charge & la cible en texte, la classe positive, la métrique, la liste des modèles, la mise en service & la
+préparation, le découpage, la métrique, le budget, l'enregistrement dans MLflow \\
+\addlinespace
+Trace & la vue du composant (classement des modèles) et le workflow exporté & le journal de la recherche
+(\code{flaml.log}) et l'exécution MLflow \\
+\bottomrule
+\end{tabular}
+\end{center}
+Dans les deux cas, l'humain garde l'essentiel : comprendre le besoin, vérifier les données et choisir la métrique.
+
+\question{6}{Comment versionneriez-vous fraude-tp5.ows, tp5-fraude.knwf et fraude-gb.pkcls (TP 4 et 4 bis) ? Que manque-t-il à Orange et à KNIME Analytics Platform pour servir le modèle en production ?}
+\begin{itemize}
+\item \code{fraude-tp5.ows} : fichier texte (XML) léger, donc \textbf{Git} ;
+\item \code{tp5-fraude.knwf} : archive binaire ; Git ne peut pas en montrer les différences. \textbf{DVC}, ou Git si elle
+reste petite, avec un message de commit qui explique le changement ;
+\item \code{fraude-gb.pkcls} (environ 320 Ko) : modèle binaire produit par le workflow, donc \textbf{DVC}.
+\end{itemize}
+Il leur manque la \textbf{mise en service} : une API, la planification, la gestion des versions, la surveillance. Pour KNIME,
+cela relève de KNIME Business Hub, l'offre serveur payante. Orange s'arrête au fichier \code{.pkcls} : il faut écrire
+du code Python pour le servir.
+
+\question{7}{Le réglage manuel (0,8669) et FLAML (0,8636) battent Orange et KNIME sur ce jeu. Cela remet-il en cause l'intérêt du low-code ? Pour quel public et quel usage le recommanderiez-vous ?}
+Non. D'abord, les protocoles diffèrent : le découpage est stratifié dans Orange et KNIME, pas dans les deux autres. Nous avons
+vu au TP 2 qu'un changement de découpage fait passer la même forêt de 0,8636 à 0,7849 ; l'écart avec Orange (0,837) ne
+prouve donc rien.
+
+Ensuite, le low-code sert à autre chose : aller vite et être compris. Je le recommande aux \textbf{analystes et experts
+métier} qui ne programment pas, pour explorer des données, faire un premier prototype, enseigner ou discuter d'un modèle
+avec une équipe. Pour un modèle en production, réentraîné et surveillé, je passe au code.
+
+\question{Étape 11}{Dans quel contexte recommanderiez-vous chacune des approches ?}
+\textbf{Manuel} : modèle important, à expliquer et à maintenir longtemps. \textbf{FLAML} : obtenir vite une bonne référence
+quand on sait coder. \textbf{Orange} : explorer, enseigner, montrer. \textbf{KNIME} : équipes métier qui préparent des
+données régulièrement, sans code. \textbf{Composant AutoML de KNIME} : comparer plusieurs modèles sans code, en acceptant
+moins de contrôle.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 6 -- Créer et déployer un modèle AutoML}
+
+\question{1}{Le modèle retenu par H2O est un Stacked Ensemble. Qu'est-ce que c'est, et qu'est-ce que cela change pour expliquer une décision à un client dont la carte a été bloquée ?}
+Un Stacked Ensemble combine plusieurs modèles : chacun prédit, puis un \textbf{méta-modèle} apprend comment pondérer leurs
+réponses. L'explication devient indirecte : il n'y a pas une seule liste de causes, il faut remonter dans chaque modèle puis
+dans les poids du méta-modèle. Dire simplement au client « à cause du montant et de l'heure » demande alors un outil
+d'explication supplémentaire.
+\begin{mesure}Modèle retenu : \code{StackedEnsemble_BestOfFamily_1}, AUC 0,9760 ; GBM\_1 seul : 0,9757. Le gain de 0,0003 ne
+vaut pas la perte de lisibilité.\end{mesure}
+
+\question{2}{Pourquoi avoir fixé max\_models, seed et exclu Deep Learning ? Qu'aurait-on perdu avec max\_runtime\_secs=60 ?}
+Pour que la recherche soit \textbf{reproductible}. \code{max_models=10} fixe un nombre de modèles, indépendant de la vitesse
+du poste ; \code{seed=42} fixe les tirages ; le Deep Learning de H2O n'est pas reproductible par défaut, car ses calculs
+parallèles se font dans un ordre variable.
+
+Avec \code{max_runtime_secs=60}, un poste rapide entraîne plus de modèles qu'un poste lent : le classement et même le gagnant
+peuvent changer d'une machine à l'autre. On perdrait la comparaison entre binômes et la possibilité de refaire le modèle.
+
+\question{3}{La latence du modèle H2O est environ 50 fois celle du modèle FLAML pour la même décision. D'où vient cet écart ? Quel modèle choisiriez-vous pour autoriser un paiement en temps réel ?}
+Le modèle FLAML est un fichier chargé dans le processus Python : il répond directement en mémoire. Le service H2O, lui, envoie
+les données à un \textbf{serveur Java} : il faut les convertir, calculer avec plusieurs modèles, puis relire le résultat. Ces
+allers-retours s'ajoutent à chaque demande. Pour un paiement en temps réel, je choisis FLAML.
+\begin{mesure}Médianes : H2O de 272 à 466 ms, FLAML de 7,5 à 11,7 ms (jusqu'à 62 fois plus). F1 presque égaux : 0,9237 contre
+0,9164.\end{mesure}
+
+\question{4}{À l'étape 7, que révèle le message « Object ... not found » sur l'architecture du service H2O ? Comment détecteriez-vous automatiquement cette panne (TP 7) ?}
+Le service n'est pas autonome : le modèle vit dans la \textbf{mémoire du serveur H2O}. Quand H2O redémarre, le modèle
+disparaît, alors que le point de terminaison tourne toujours. C'est une dépendance cachée.
+
+Un simple contrôle « le service est-il vivant ? » ne la voit pas. Il faut envoyer régulièrement une \textbf{vraie transaction
+connue} et vérifier le code 200 et le verdict, comme le flux 2 de Node-RED au TP 7, qui appelle le modèle toutes les
+10 secondes.
+\begin{mesure}Après redémarrage de H2O : code 400 sur le port 8100, mais \code{/ping} restait vert. FLAML (port 8101)
+répondait toujours.\end{mesure}
+
+\question{5}{Le réglage manuel du TP 3 a le meilleur F1. Quel modèle déploieriez-vous en production, et sur quels critères autres que le F1 ?}
+Je déploierais \textbf{FLAML (LightGBM)}. Les trois F1 sont trop proches pour décider ; les autres critères les départagent :
+latence, taille, dépendances, résistance aux pannes, explication.
+\begin{center}\small
+\begin{tabular}{L{4.2cm}L{3.2cm}L{3.6cm}L{3cm}}
+\toprule
+\textbf{Nos mesures} & \textbf{Manuel} & \textbf{H2O} & \textbf{FLAML} \\
+\midrule
+F1 & 0,9198 & 0,9237 & 0,9164 \\
+Latence médiane & non mesurée & 272 à 466 ms & 7,5 à 11,7 ms \\
+Taille & 33,6 Mo & 3,8 Mo & 44 Ko \\
+Dépendances & Python & Python, Java, serveur H2O & Python \\
+Survit à un redémarrage de H2O & oui & non & oui \\
+\bottomrule
+\end{tabular}
+\end{center}
+Sur nos données, c'est H2O et non le réglage manuel qui a le F1 le plus haut ; la conclusion reste la même.
+
+\question{6}{Que faut-il conserver pour pouvoir reconstruire à l'identique le modèle H2O dans deux ans ?}
+\begin{itemize}
+\item le \textbf{script} avec ses réglages (\code{max_models}, \code{seed}, algorithmes exclus), dans Git ;
+\item les \textbf{données exactes}, avec DVC, et le découpage (\code{random_state=42}) ;
+\item la \textbf{version exacte de H2O} (3.46.0.12 chez nous) : son format binaire n'est lisible que par la même version ;
+\item la version de \textbf{Java}, le système et les bibliothèques Python. Le système compte : XGBoost n'était pas disponible
+dans H2O sous Windows, ce qui change le classement.
+\end{itemize}
+Le plus sûr est de figer cet ensemble dans une image Docker.
+
+\question{Étape 3}{Matrices TRAINING et CROSS VALIDATION : laquelle est la plus optimiste, et pourquoi ?}
+La matrice TRAINING, car le modèle y est évalué sur des lignes qu'il a déjà vues. En validation croisée, chaque ligne est
+jugée par un modèle qui ne l'a pas apprise : c'est l'estimation honnête.
+\begin{mesure}GBM\_1 : 109 fraudes manquées sur 2 072 en TRAINING, 180 en validation croisée.\end{mesure}
+
+\question{Étape 7}{Arrêtez H2O, puis appelez le port 8101 (FLAML). Que constatez-vous ?}
+Le service FLAML répond normalement (200, médiane 8,6 ms) : son modèle est dans son propre processus, il ne dépend pas de H2O.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 7 -- Automatiser les workflows}
+
+\question{1}{Quelle différence de rôle entre un orchestrateur (Prefect), un outil d'automatisation low-code (Node-RED) et une chaîne d'intégration continue ?}
+\begin{itemize}
+\item \textbf{Prefect} exécute des traitements Python : ordre des tâches, réessais, planification, historique ;
+\item \textbf{Node-RED} relie des événements à des actions, à la souris : un bouton, une minuterie, une erreur ;
+\item \textbf{l'intégration continue} vérifie le \emph{code} à chaque modification : tests, construction, blocage si un test échoue.
+\end{itemize}
+En une phrase : l'intégration continue valide le code, Prefect exécute le travail, Node-RED le branche sur des événements.
+
+\question{2}{Le workflow échoue à 6 h du matin un lundi. Comment l'équipe l'apprend-elle, et que doit-elle trouver ? Comment Node-RED pourrait-il aider ?}
+Avec notre flux actuel, elle ne l'apprend qu'en ouvrant Prefect, où l'exécution est en rouge : la tâche \code{notifier} ne
+part qu'en cas de succès. Il faut ajouter une \textbf{notification d'échec}.
+
+L'équipe doit trouver la tâche fautive, le message d'erreur, le journal et l'heure, et savoir si le problème vient des
+données, du code ou de la machine. Elle vérifie aussi qu'aucun modèle n'a été promu. Node-RED peut interroger l'API de
+Prefect, envoyer un message à l'équipe, écrire dans \code{alertes.log} et offrir un bouton pour relancer.
+
+\question{3}{Pourquoi avoir mis deux réessais sur la tâche de pipeline, mais aucun sur la tâche de validation ?}
+Le pipeline peut échouer pour une raison \textbf{passagère} (fichier verrouillé, disque occupé) : réessayer a du sens. La
+validation est une \textbf{décision} : le même modèle aura le même F1 à chaque essai. Réessayer retarderait seulement
+l'alerte. Un refus de qualité doit arrêter le flux tout de suite.
+\begin{mesure}Avec une profondeur de 1, F1 = 0,798 < 0,82 : modèle refusé, et il le serait à chaque essai.\end{mesure}
+
+\question{4}{Le bouton du flux 1 permet à n'importe qui de relancer le réentraînement. Quels risques voyez-vous, et quelles protections ajouteriez-vous ?}
+\textbf{Risques} : clics répétés qui saturent la machine, réentraînement pendant une mise à jour des données, aucune trace
+de l'auteur, modification du flux par un visiteur.
+
+\textbf{Protections} : mot de passe sur Node-RED (\code{adminAuth}) et sur l'API de Prefect ; une seule exécution à la fois ;
+journal « qui, quand » ; et surtout garder la règle de qualité : le bouton relance un entraînement, il ne met rien en
+production.
+
+\question{5}{Expliquez l'incident de la règle « otherwise » (étape 8). Quelle leçon en tirer pour toute surveillance automatique ?}
+Quand le service tombe, le nœud HTTP envoie aussi un message contenant le texte de l'erreur. Ce message ne vaut ni 1
+(fraude) ni 0 (normal). Avec la règle « otherwise » (tout le reste), il partait dans la sortie « Transaction normale » :
+\textbf{la panne ressemblait à une bonne nouvelle}. Avec la règle \code{== 0}, il n'entre nulle part, et le nœud
+\code{catch} donne l'alerte.
+
+Leçon : nommer chaque cas attendu, et traiter tout le reste comme une \emph{anomalie}, jamais comme un cas normal. Et tester
+la surveillance en provoquant une vraie panne.
+\begin{mesure}Service arrêté volontairement : 102 incidents horodatés dans \code{alertes.log}, et la sortie « Transaction
+normale » est restée vide pendant la panne.\end{mesure}
+
+\question{6}{Quels avantages et quels risques voyez-vous à configurer un flux dans une interface graphique plutôt que dans un fichier versionné ? L'export JSON règle-t-il tous les problèmes ?}
+\textbf{Avantages} : rapide, visuel, accessible sans coder. \textbf{Risques} : on modifie directement ce qui tourne, sans
+relecture ni historique, et les réglages sont cachés dans les nœuds.
+
+L'export JSON aide, mais ne règle pas tout : il faut penser à réexporter après chaque changement ; les différences sont
+difficiles à relire (positions, identifiants) ; les adresses, les chemins du poste et l'identifiant du déploiement y sont
+écrits en dur ; et il faut noter à part les modules installés dans la palette.
+
+\question{7}{Quel événement, autre qu'une date ou un clic, pourrait déclencher le réentraînement ? Comment le détecteriez-vous ?}
+\begin{itemize}
+\item \textbf{La dérive des données} : les montants ou les fréquences ne ressemblent plus à ceux de l'apprentissage. On
+compare régulièrement les deux distributions (Evidently, test de Kolmogorov-Smirnov).
+\item \textbf{La baisse de qualité} : le F1 calculé quand les fraudes sont confirmées passe sous le seuil.
+\item \textbf{De nouvelles données} : l'empreinte du fichier \code{.dvc} change.
+\end{itemize}
+La détection appelle ensuite l'API de Prefect, comme le bouton du flux 1, et la règle de qualité décide. C'est ce que
+nous avons fait dans le projet Tétouan Power : Evidently détecte la dérive, Prefect réentraîne.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 8 -- Techniques d'explicabilité (XAI)}
+Dossier étudié : M\textsuperscript{me} Benali, 1 800 MAD, 30 mois d'ancienneté, 4 opérations en 24 h, de nuit.
+
+\question{1}{Rédigez la phrase destinée à Mme Benali, puis le contrefactuel que vous lui proposeriez. Pourquoi pas « ayez 92 mois d'ancienneté » ?}
+\textbf{Phrase :} « Madame, votre paiement de 1 800 MAD a été suspendu pour vérification, surtout parce qu'il a été effectué
+de nuit et que son montant est élevé. »
+
+\textbf{Contrefactuel (fiche) :} « Le même paiement effectué de jour n'aurait pas été suspendu. » La probabilité passe de 0,89
+à 0,098. L'autre possibilité est un montant de 530 MAD ou moins.
+
+\textbf{Pourquoi pas 92 mois :} elle ne peut pas agir dessus. Une bonne explication propose quelque chose de faisable ; lui
+dire d'attendre plus de cinq ans est inutile et blessant.
+\begin{mesure}Payer de jour ne suffit pas (P = 0,985). Le seul contrefactuel utile est un montant de 210 MAD ou moins. Aucune
+ancienneté de 30 à 120 mois ne suffit : notre erreur de signe a inversé son effet.\end{mesure}
+
+\question{2}{MDI, permutation et SHAP global donnent-ils le même classement ? Expliquez la différence sur nuit entre MDI (0,093) et permutation (0,193).}
+Pas toujours. Dans la fiche, le montant est premier, mais l'ordre des suivantes change d'une méthode à l'autre.
+
+Pour \code{nuit}, l'écart vient de ce que chaque méthode mesure. Le \textbf{MDI} additionne les gains de chaque coupure dans les
+arbres, sur les données d'apprentissage. Il avantage les variables aux nombreuses valeurs, comme le montant, qui offrent des
+centaines de coupures ; \code{nuit}, qui vaut 0 ou 1, n'en offre qu'une. La \textbf{permutation} mélange la colonne et mesure
+la baisse du F1 sur le test : mélanger \code{nuit} change beaucoup de décisions, donc le modèle en dépend vraiment.
+Les deux valeurs ne sont pas dans la même unité : on compare les rangs, pas les nombres.
+\begin{mesure}Les trois méthodes donnent le même ordre : montant, ancienneté, fréquence, nuit (permutation : 0,250 / 0,103 /
+0,095 / 0,052).\end{mesure}
+
+\question{3}{LIME : quelles contributions sont stables, lesquelles changent de signe ? Quelle règle adopter avant de communiquer une explication à un client ?}
+Stables : le \textbf{montant} et la \textbf{nuit}, toujours positifs. Instable chez nous : \textbf{freq\_24h}, parfois positive,
+parfois négative selon la graine. LIME tire des voisins au hasard ; quand l'effet est proche de zéro, son signe dépend du
+tirage.
+
+Règle : refaire l'explication avec plusieurs graines et ne communiquer que les causes dont le \textbf{signe ne change jamais}
+et qui sont confirmées par une deuxième méthode (SHAP).
+\begin{mesure}Montant +0,46 à +0,52 ; nuit +0,23 à +0,33 ; ancienneté $-$0,05 à $-$0,11 ; fréquence $-$0,049 à +0,025.\end{mesure}
+
+\question{4}{À l'étape 7, quelle information a révélé la fuite, et pourquoi un F1 de 0,93 aurait-il dû alerter ?}
+L'\textbf{importance par permutation} : \code{statut_enquete} arrive en tête (0,754), loin devant le montant. Or cette colonne
+est remplie \emph{après} l'enquête : elle n'existe pas au moment du paiement.
+
+Le F1 aurait dû alerter parce qu'il passe de 0,86 à 0,93 grâce à une seule colonne. Un résultat trop beau est un signal à
+vérifier, pas à fêter : en production, la colonne serait vide et le modèle perdrait sa principale information.
+\begin{mesure}F1 de 0,9223 à 0,9857 ; importance de \code{statut_enquete} : 0,238, aussi en tête.\end{mesure}
+
+\question{5}{La logistique avec log(montant) atteint 0,8593 contre 0,8636 pour la forêt. Quel modèle mettriez-vous en production pour bloquer des paiements, et pourquoi ?}
+La \textbf{logistique}. L'écart de 0,004 est bien plus petit que la variation due au découpage (TP 2, question 6). En échange,
+chaque décision s'explique exactement avec quatre coefficients, ce qui est précieux quand on suspend le paiement d'un client ;
+le modèle est aussi minuscule et rapide. Dans tous les cas, le modèle \emph{signale} et un humain décide.
+\begin{mesure}La logistique est même devant : 0,9253 contre 0,9223.\end{mesure}
+
+\question{6}{Le modèle ne voit pas le groupe. Pourquoi les clients honnêtes du groupe B ont-ils deux fois plus de fausses alertes ? Quelle métrique d'équité choisiriez-vous, et pourquoi ?}
+Parce que le modèle voit l'\textbf{ancienneté}, qui est liée au groupe : B contient plus de clients récents, jugés plus
+risqués. L'ancienneté remplace le groupe, c'est une \textbf{variable proxy}. Retirer la variable sensible ne suffit donc pas.
+
+Je choisis l'\textbf{égalité des taux de fausses alertes} (faux positifs), car c'est le tort réel subi par un client honnête :
+son paiement est suspendu à tort. Je surveille aussi le rappel par groupe. Exiger le même taux d'alerte serait moins juste si
+les taux réels de fraude diffèrent.
+\begin{mesure}Fausses alertes : A 11,1 \%, B 9,6 \% (fiche : 1,08 \% et 2,13 \%). L'écart est inversé, car notre modèle juge les
+comptes \emph{anciens} plus risqués. Le mécanisme est le même. Le groupe A/B est fictif, créé pour l'exercice.\end{mesure}
+
+\question{7}{Orange partage la contribution de nuit entre deux colonnes et H2O donne des log-cotes : comment comparer honnêtement des explications venant d'outils différents ?}
+\begin{itemize}
+\item \textbf{Regrouper} ce qui vient d'une même variable : additionner \code{nuit=0} et \code{nuit=1} ;
+\item ne jamais comparer directement une log-cote et une probabilité : comparer le \textbf{signe}, l'\textbf{ordre} et la
+\textbf{part} de chaque cause ;
+\item vérifier que l'on explique le même dossier et la même classe, et dire quand les modèles sont différents ;
+\item préciser si la méthode est exacte (SHAP pour les arbres, EBM) ou approchée (LIME).
+\end{itemize}
+
+\question{8}{Le garde-fou 1 de l'étape 14 repère statut\_enquete par son nom. Si la colonne fautive s'appelait montant\_verifie, quel garde-fou la détecterait encore ? Calculez la part de la variable en tête.}
+Le \textbf{garde-fou 2}, qui ne regarde pas les noms : il refuse si une variable dépasse 60 \% de l'importance totale.
+\[\frac{0{,}754}{0{,}754+0{,}285+0{,}056+0{,}046+0{,}045}=\frac{0{,}754}{1{,}186}\approx 64\,\% > 60\,\% \quad\Rightarrow\quad \text{modèle refusé.}\]
+Précision : le garde-fou 1 est en fait une \emph{liste blanche} de quatre noms. Il refuserait aussi
+\code{montant_verifie}, sauf si quelqu'un l'ajoute à la liste parce que son nom paraît normal. C'est dans ce cas que le
+garde-fou 2 est utile.
+\begin{mesure}$0{,}238 / 0{,}406 \approx 59\,\%$ : le garde-fou 2 laisserait passer la fuite, de justesse. Un seuil fixe ne suffit
+pas ; il faut aussi surveiller un saut anormal du F1.\end{mesure}
+
+\question{9}{Quels éléments de ce TP permettraient de reconstituer la décision de Mme Benali dans six mois ?}
+\begin{itemize}
+\item le \textbf{dossier} (les quatre valeurs), la probabilité et l'explication envoyée, avec la date ;
+\item la \textbf{version du modèle} et des \textbf{données} (DVC), le code (Git) et les bibliothèques ;
+\item l'\textbf{exécution MLflow} avec les graphiques SHAP (\code{xai-foret-v1} chez nous) ;
+\item la \textbf{fiche modèle} (\code{MODEL_CARD.md}) : usage prévu, limites, équité.
+\end{itemize}
+SHAP pour les arbres est déterministe : le même modèle et le même dossier redonnent la même explication. Pour LIME, il
+faudrait aussi garder la graine.
+
+\question{Étape 6}{Trois réponses : laquelle est actionnable par la cliente ? Laquelle ne l'est pas ?}
+Payer de jour et réduire le montant sont actionnables. L'ancienneté ne l'est pas.
+
+\question{Étape 15}{Tableau de synthèse : le même dossier, cinq outils (nos mesures).}
+\begin{center}\small
+\begin{tabular}{L{3cm}rL{4.6cm}L{3.2cm}L{2.2cm}}
+\toprule
+\textbf{Outil} & \textbf{P} & \textbf{Deux causes principales} & \textbf{Forme} & \textbf{Code} \\
+\midrule
+Forêt + SHAP & 1,000 & montant +0,33, nuit +0,16 & probabilité, exacte & Python \\
+Forêt + LIME & 1,000 & montant +0,46 à +0,52, nuit +0,23 à +0,33 & règle, approchée & Python \\
+EBM & 1,000 & montant +6,62, nuit +4,63 & log-cote, exacte & Python \\
+Orange, Explain & 1,0 & montant +0,33, nuit +0,17 & probabilité, approchée & sans code \\
+H2O (GBM) & 0,998 & montant +3,93, nuit +2,60 & log-cote, exacte & Python + Java \\
+\bottomrule
+\end{tabular}
+\end{center}
+Les cinq outils désignent les mêmes deux causes, dans le même ordre : l'explication est solide.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 9 -- Docker et Kubernetes}
+
+\question{1}{Expliquez la différence entre une image et un conteneur à partir de l'étape 1. Après une modification de api/main.py, que faut-il faire pour que le conteneur utilise le nouveau code ?}
+L'\textbf{image} est un modèle figé, en lecture seule : Python, les bibliothèques, le code et le modèle. Le \textbf{conteneur}
+est une exécution de cette image. Avec une image, on peut lancer plusieurs conteneurs ; ce qu'on écrit dans l'un disparaît
+quand on le supprime et ne touche pas l'image.
+
+Le code a été copié dans l'image à la construction. Après une modification, il faut donc reconstruire l'image
+(\code{docker build}), supprimer l'ancien conteneur et en lancer un nouveau. Un simple redémarrage garderait l'ancien code.
+
+\question{2}{Pourquoi requirements.txt utilise-t-il == ? Que risquerait-on avec scikit-learn sans version, sachant que le modèle a été entraîné avec la 1.9.1 ?}
+\code{==} impose la version exacte : l'image construite aujourd'hui et celle de l'an prochain auront les mêmes versions de ces
+bibliothèques. Sans version, pip installe la plus récente. Or \code{model.pkl} dépend de la structure interne de
+scikit-learn 1.9.1 : avec une autre version, on peut avoir un avertissement, une erreur au chargement, ou pire, des
+résultats différents sans message clair.
+
+\question{3}{Donnez vos deux durées de reconstruction de l'étape 9 et expliquez l'écart avec les notions de couche et de cache.}
+\begin{mesure}Après modification de \code{api/main.py} : environ \textbf{1,5 s}. Après modification de \code{requirements.txt} :
+environ \textbf{25 à 35 s} (ordre de grandeur relevé, variable selon le réseau).\end{mesure}
+Chaque instruction du Dockerfile crée une \textbf{couche}, que Docker garde en \textbf{cache}. Si une couche change, elle et
+toutes les \emph{suivantes} sont refaites. Le code est copié après l'installation : le modifier ne refait que la fin. Modifier
+\code{requirements.txt} oblige à réinstaller toutes les bibliothèques. D'où la règle : ce qui change rarement en haut, ce qui
+change souvent en bas.
+
+\question{4}{Quelle est la différence entre RUN et CMD ? Pourquoi \code{--host 0.0.0.0} ? EXPOSE 8000 suffit-il à rendre le service joignable depuis votre machine ?}
+\code{RUN} s'exécute à la \textbf{construction} de l'image (installer les bibliothèques). \code{CMD} est la commande lancée au
+\textbf{démarrage} du conteneur (uvicorn).
+
+Par défaut, uvicorn écoute sur 127.0.0.1, c'est-à-dire seulement à l'intérieur du conteneur. \code{0.0.0.0} le fait écouter
+sur toutes ses interfaces, donc aussi pour les demandes venant de l'extérieur.
+
+Non, \code{EXPOSE} ne suffit pas : c'est une simple indication. Il faut publier le port avec \code{-p 8000:8000}.
+
+\question{5}{Quel est le rôle du Deployment, du Service et de l'étiquette \code{app: fraude-api} ? Que se passerait-il si le selector du Service indiquait \code{app: fraude} ?}
+\begin{itemize}
+\item \textbf{Deployment} : garde le nombre voulu de pods, remplace ceux qui disparaissent, gère les mises à jour ;
+\item \textbf{Service} : donne une adresse fixe et répartit les demandes entre les pods prêts ;
+\item \textbf{étiquette} : c'est elle qui permet au Service de trouver les pods.
+\end{itemize}
+Avec \code{app: fraude}, aucun pod ne correspondrait. Le Service existerait, les pods seraient en bonne santé, mais les
+appels échoueraient. \code{kubectl get endpoints fraude-api} montrerait une liste vide : c'est le premier contrôle à faire.
+
+\question{6}{Pourquoi les pods passent-ils par 0/1 avant 1/1 ? Sans readinessProbe, que se serait-il passé pour les clients lors du déploiement de la version 2.1 ?}
+Le conteneur est lancé, mais Python doit encore charger le modèle. Tant que \code{/health} ne répond pas, le pod est « 0/1 »
+et ne reçoit aucune demande.
+
+Sans cette sonde, Kubernetes aurait considéré le pod 2.1 comme prêt dès son démarrage, alors qu'il plantait (fichier
+\code{models/modele.pkl} introuvable). Il lui aurait envoyé des clients et aurait pu continuer à remplacer les bons pods :
+des erreurs, peut-être une coupure totale. Avec la sonde, les deux pods 2.0 ont continué à servir.
+
+\question{7}{Combien d'erreurs le client a-t-il comptées pendant la mise à jour de l'étape 18 ? À quoi sert la ligne preStop ?}
+\begin{mesure}\textbf{0 erreur} sur 510 demandes pendant le passage de la version 1.0 à la version 2.0.\end{mesure}
+\code{preStop} fait attendre 5 secondes avant d'arrêter un ancien pod. Quand un pod va s'arrêter, Kubernetes le retire du
+Service en parallèle, ce qui prend un court instant ; sans cette pause, des demandes pourraient encore arriver sur un pod déjà
+éteint. La comparaison facultative sans \code{preStop} n'a pas été faite.
+
+\question{8}{Remplissez le tableau « avantage / mesure obtenue » pour la cohérence, la portabilité et l'évolutivité.}
+\begin{center}
+\begin{tabular}{L{2.7cm}L{11.5cm}}
+\toprule
+\textbf{Avantage} & \textbf{Mesure obtenue} \\
+\midrule
+Cohérence & même réponse dans les trois environnements (poste, Docker, Kubernetes) : fraude, probabilité 1,0. La fiche
+obtient 0,8899 partout, avec ses données. \\
+\addlinespace
+Portabilité & une seule archive de 151,25 Mo ; l'image a été supprimée puis rechargée avec \code{docker load}, sans registre. \\
+\addlinespace
+Évolutivité & de 2 à 4 pods avec une commande, 0 erreur, demandes réparties (17 / 26 / 22 / 26) ; un pod supprimé est
+remplacé : 16 s plus tard, le nouveau était prêt. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 10 -- Déployer et sécuriser l'API REST}
+
+\question{1}{Pour montant=abc, Flask a répondu 500 et FastAPI 422 (étape 2). Lequel aide le développeur de l'application cliente, et pourquoi ?}
+\textbf{FastAPI.} Le code 422 dit « votre demande est incorrecte » et le message JSON précise le champ (\code{montant}), le
+problème (un nombre est attendu) et la valeur reçue (\code{abc}). Le 500 de Flask dit seulement « le serveur a planté » : le
+développeur cherche une panne du serveur alors que l'erreur est dans sa demande.
+
+\question{2}{Expliquez la différence entre les codes 404, 405 et 422 obtenus à l'étape 4.}
+\begin{itemize}
+\item \textbf{404} : l'adresse n'existe pas (\code{/predict} au lieu de \code{/v1/predict}) ;
+\item \textbf{405} : l'adresse existe, mais pas avec cette méthode (GET au lieu de POST) ;
+\item \textbf{422} : adresse et méthode correctes, mais contenu invalide (montant négatif, champ inconnu).
+\end{itemize}
+
+\question{3}{Donnez vos deux médianes de l'étape 6 et leur rapport. Pourquoi les cinq tests de l'étape 5 passent-ils quand même avec main\_lent.py ? Quel type de test aurait détecté le problème ?}
+\begin{mesure}Modèle chargé une fois : \textbf{40,7 ms}. Modèle rechargé à chaque appel : \textbf{145,4 ms}. Rapport : \textbf{3,6}.\end{mesure}
+Les cinq tests vérifient que les réponses sont \emph{justes} ; la version lente donne les mêmes réponses, seulement plus
+tard. Il fallait un \textbf{test de performance}, avec une limite de temps : par exemple, échouer si la médiane dépasse 60 ms.
+
+\question{4}{Donnez vos deux débits de l'étape 7. Avec \code{--workers 2}, la limite de 60 requêtes par minute de l'étape 13 est-elle encore respectée exactement ? Pourquoi ?}
+\begin{mesure}1 processus : \textbf{33 req/s} ; 2 processus : \textbf{24 req/s}. Sous Windows, les connexions n'ont pas été réparties
+entre les deux processus ; la fiche mesure un gain d'environ 3 sous Linux.\end{mesure}
+\textbf{Non.} Le compteur est en mémoire, et chaque processus a le sien : un client peut faire jusqu'à 60 demandes
+sur chacun, donc jusqu'à 120 par minute. Il faut un compteur partagé (Redis) ou une passerelle devant l'API. Le même
+problème existe avec plusieurs pods.
+
+\question{5}{L'espion de l'étape 9 a lu la clé admin. Une clé de 43 caractères aléatoires aurait-elle été protégée en HTTP ? Que faut-il donc toujours combiner ?}
+Non. L'espion ne devine pas la clé, il la \textbf{lit} : sa longueur n'y change rien. Il faut toujours combiner une
+\textbf{clé forte} (contre la devinette) et \textbf{HTTPS} (contre l'écoute).
+\begin{mesure}En HTTPS, la clé est apparue 0 fois chez l'espion.\end{mesure}
+
+\question{6}{À l'étape 10, les 14 essais reçoivent 401 avant d'être comptés par limiter\_debit. Un attaquant peut donc essayer des millions de clés. Proposez une protection.}
+Compter aussi les échecs, \textbf{par adresse IP} : par exemple, après 5 clés fausses en une minute,
+répondre 429 et bloquer l'adresse quelques minutes, de plus en plus longtemps. Ajouter une alerte sur les rafales de 401. Un
+attaquant peut changer d'adresse : la clé aléatoire de 43 caractères reste la protection principale.
+
+\question{7}{Pourquoi .env figure-t-il à la fois dans .gitignore et dans .dockerignore ? Où placer la clé en production ?}
+Ce sont deux fuites différentes. \code{.gitignore} empêche la clé d'entrer dans le \textbf{dépôt} et son historique ;
+\code{.dockerignore} l'empêche d'être copiée dans l'\textbf{image}, que toute personne qui la reçoit peut ouvrir.
+
+En production, la clé va dans un coffre à secrets (Vault, service du fournisseur cloud) ou un Secret Kubernetes à accès
+limité, et elle est fournie au conteneur au démarrage.
+
+\question{8}{Le brouillon a renvoyé une probabilité pour nuit = 7 (étape 12). Pourquoi est-ce plus dangereux qu'une erreur 500 ?}
+Parce que personne ne le voit. Une erreur 500 se remarque et se corrige. Une probabilité calculée sur une donnée absurde
+ressemble à une vraie réponse : elle peut bloquer ou accepter un paiement. Le modèle n'a jamais vu \code{nuit = 7}, sa réponse
+ne veut rien dire.
+\begin{mesure}Le brouillon a répondu 200 avec une probabilité de 1,0 ; la version sécurisée répond 422.\end{mesure}
+
+\question{9}{Parmi les 8 pratiques, lesquelles sont assurées par le code de l'API, et lesquelles par la façon de la déployer (serveur, conteneur, réseau) ?}
+\begin{center}
+\begin{tabular}{L{6.8cm}L{7.2cm}}
+\toprule
+\textbf{Par le code} & \textbf{Par le déploiement} \\
+\midrule
+2. clé d'API & 1. HTTPS (serveur ou passerelle) \\
+4. validation des entrées & 3. secrets hors du code et de l'image \\
+5. limite de débit & 7. conteneur sans privilèges (\code{USER}) \\
+6. erreurs discrètes & \\
+8. journal sans données personnelles & \\
+\bottomrule
+\end{tabular}
+\end{center}
+La pratique 3 est partagée : le code lit la clé dans l'environnement, le déploiement la fournit.
+
+% ======================================================================
+\needspace{14\baselineskip}
+\section{TP 11 -- Applications web et mobile}
+Parcours mobile choisi : React Native (Expo).
+
+\question{1}{Avec la version 1 du site Flask, un montant de -5 donne un verdict. Pourquoi le modèle ne proteste-t-il pas ? À quels endroits du projet vérifie-t-on maintenant les données ?}
+Une forêt ne fait que comparer des nombres à des seuils : $-5$ est plus petit que les seuils, donc elle suit une branche et
+répond. Elle ne sait pas qu'un montant négatif n'existe pas.
+
+On vérifie maintenant à trois endroits : dans \textbf{Flask} version 2 (\code{BORNES}), dans \textbf{Django}
+(\code{forms.py}) et dans l'\textbf{API} (Pydantic). L'API est la plus importante, car elle protège toutes les applications
+qui l'appellent, y compris le mobile.
+\begin{mesure}Flask version 1, montant $-5$ : « Transaction normale », probabilité 0,065.\end{mesure}
+
+\question{2}{Le site Flask charge model.pkl, le site Django appelle l'API. Comparez les deux approches quand une nouvelle version du modèle est livrée.}
+\textbf{Flask} : il faut copier le nouveau fichier dans chaque site, avec les bonnes bibliothèques, puis redémarrer. Un oubli, et
+deux sites donnent deux réponses différentes. \textbf{Django} : on met à jour l'API une seule fois, et toutes les applications
+suivent. En échange, le site dépend du réseau et de l'API : il doit prévoir le cas où elle est arrêtée.
+
+\question{3}{Dans Django, à quoi servent models.py, forms.py, views.py, urls.py et admin.py ? Que garde la base du site que le journal de l'API ne garde pas, et pourquoi ?}
+\begin{itemize}
+\item \code{models.py} : la table de l'historique ;
+\item \code{forms.py} : les champs du formulaire et leurs bornes ;
+\item \code{views.py} : le traitement (appeler l'API, enregistrer, afficher) ;
+\item \code{urls.py} : quelle adresse mène à quelle vue ;
+\item \code{admin.py} : l'affichage de l'historique dans l'administration.
+\end{itemize}
+La base garde le \textbf{dossier saisi} (montant, ancienneté, fréquence, nuit). Le métier en a besoin pour revenir sur une
+décision, et l'accès est protégé par un compte. Le journal de l'API est technique et circule davantage : il ne garde que la
+référence, la version, la probabilité et la durée, sans donnée du client. La référence permet de relier les deux.
+
+\question{4}{Pourquoi l'application dans le navigateur (ports 8081 et 8082) a-t-elle besoin de CORS, alors que le site Django ou l'application sur un téléphone n'en ont pas besoin ? Que faire si une nouvelle page web tourne sur le port 8090 ?}
+CORS est une règle appliquée par le \textbf{navigateur} : une page ne peut lire la réponse d'un autre serveur que si ce serveur
+l'autorise. Avec Django, c'est le serveur qui appelle l'API ; une application installée n'est pas une page web. Aucun des deux
+n'est concerné.
+
+Pour le port 8090 : ajouter \code{http://localhost:8090} à \code{ORIGINES_WEB} dans le \code{.env} de l'API, puis
+\textbf{redémarrer l'API}. Rien à changer dans la page.
+
+\question{5}{Que désigne localhost dans l'émulateur Android ? Pourquoi 10.0.2.2 échoue-t-il dans Chrome, et comment kIsWeb règle-t-il le problème ? Quelle adresse met-on pour un vrai téléphone ?}
+Dans l'émulateur, \code{localhost} est l'émulateur lui-même, pas le poste. \code{10.0.2.2} est une adresse spéciale de
+l'émulateur qui mène au poste ; elle n'a pas ce sens pour Chrome, donc l'appel échoue. \code{kIsWeb} (Flutter) est vrai dans un
+navigateur : le code choisit alors \code{localhost}, et sinon \code{10.0.2.2}.
+
+Pour un vrai téléphone : l'adresse wifi du poste (\code{http://10.22.60.76:8000} le jour du TP), avec le même wifi, l'API
+lancée avec \code{--host 0.0.0.0} et le pare-feu ouvert.
+
+\question{6}{Pourquoi teste-t-on la couche service (étape 12) avant d'écrire l'écran ? Que se passerait-il au cas 5 sans délai d'attente ?}
+Pour savoir où chercher : si la couche service marche seule, un problème ultérieur vient probablement de l'écran. Ces tests
+sont aussi rapides et provoquent facilement les pannes.
+
+Sans délai, face à un serveur muet, l'application attendrait très longtemps : le rond de chargement tournerait, sans message
+ni moyen de réessayer.
+\begin{mesure}Avec un délai de 3 s, le message « Le service ne repond pas, reessayez. » est arrivé après 3 013 ms.\end{mesure}
+
+\question{7}{Citez les quatre états de l'écran et expliquez pourquoi le bouton est désactivé pendant l'appel.}
+\textbf{Saisie}, \textbf{chargement}, \textbf{résultat}, \textbf{erreur}. Le bouton est désactivé pendant l'appel pour éviter les
+doubles envois : deux demandes compteraient deux fois dans la limite de débit, et les réponses pourraient arriver dans le
+désordre. L'utilisateur voit aussi que sa demande est en cours.
+
+\question{8}{À l'étape 15, l'API est passée d'uvicorn à un conteneur sans modification des applications. Qu'est-ce qui l'a rendu possible ?}
+Le \textbf{contrat} est resté le même : même adresse et même port (grâce à \code{-p 8000:8000}), même route
+\code{/v1/predict}, mêmes champs, même clé (grâce à \code{--env-file}). Les applications ne connaissent que ce contrat, pas la
+façon dont l'API est lancée.
+
+\question{9}{La clé cle-app-mobile-tp11 est lue par Django dans .env, mais écrite dans la configuration de l'application mobile. Dans quel cas reste-t-elle secrète ? Que mettre en place pour une application grand public ?}
+Elle reste secrète avec \textbf{Django}, car elle ne quitte pas le serveur. Dans l'application mobile, elle est livrée à chaque
+utilisateur : on peut l'extraire du fichier installé, ou la lire dans le navigateur.
+
+Pour le grand public : chaque utilisateur se connecte avec son compte et reçoit un \textbf{jeton personnel de courte durée}, avec
+des limites par utilisateur et la possibilité de le révoquer. L'application parle à un serveur intermédiaire, qui garde la
+vraie clé.
+
+\question{10}{Android refuse le HTTP en clair par défaut. Que faut-il changer avant de publier l'application, côté API et côté application ?}
+\textbf{Côté API} : HTTPS avec un nom de domaine et un certificat reconnu. Le certificat local du TP 10 ne convient pas, car les
+téléphones ne lui font pas confiance. \textbf{Côté application} : mettre l'adresse \code{https://...}, retirer toute
+autorisation du HTTP en clair (\code{usesCleartextTraffic}) et retirer la clé partagée (question 9).
+
+\section*{Ce que nous n'avons pas fait}
+\addcontentsline{toc}{section}{Ce que nous n'avons pas fait}
+\begin{itemize}
+\item TP 2, défi 4 : l'échange avec un autre binôme.
+\item TP 5 : nos propres mesures n'ont pas été retrouvées ; les valeurs citées sont celles de la fiche.
+\item TP 9, question 7 : la mise à jour facultative sans \code{preStop}.
+\item TP 11 : le test en mode avion sur un vrai téléphone, et le bonus APK.
+\end{itemize}
+\end{document}

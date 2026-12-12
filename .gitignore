@@ -1,0 +1,10 @@
+.venv/
+mlartifacts/
+mlflow.db
+__pycache__/
+*.swp*
+.claude/
+models/model_fuite.pkl
+data/transactions_fuite.csv
+answers/
+tp11-projet/app_fraude/
